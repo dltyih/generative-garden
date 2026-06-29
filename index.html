@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Generative Garden</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+  body {
+    background: #0b1020;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+  #sky { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+
+  .panel {
+    position: fixed; top: 16px; left: 16px;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    padding: 10px 12px;
+    background: rgba(16, 22, 42, 0.55);
+    backdrop-filter: blur(12px) saturate(1.2);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.35);
+    z-index: 10;
+  }
+  .title { font-weight: 700; font-size: 14px; color: #eaf0ff; letter-spacing: .2px; padding-right: 4px; }
+  .title small { display:block; font-weight: 500; font-size: 11px; color: #8b96bd; }
+  button {
+    font: inherit; font-size: 13px; font-weight: 600;
+    color: #dfe6ff; cursor: pointer;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 10px; padding: 7px 12px;
+    transition: background .15s, transform .05s;
+  }
+  button:hover { background: rgba(255,255,255,0.14); }
+  button:active { transform: translateY(1px); }
+  .count { font-size: 12px; color: #9aa6cf; padding-left: 2px; }
+
+  .hint {
+    position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+    color: #aeb8e0; font-size: 14px; font-weight: 500;
+    background: rgba(16,22,42,0.5); padding: 8px 16px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.07);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    z-index: 10; pointer-events: none;
+    transition: opacity .6s; opacity: 1;
+  }
+  .hint.hidden { opacity: 0; }
+</style>
+</head>
+<body>
+  <canvas id="sky"></canvas>
+
+  <div class="panel">
+    <div class="title">🌱 Generative Garden <small>click the ground to plant</small></div>
+    <button id="night">🌙 Dusk</button>
+    <button id="save">📷 Save</button>
+    <button id="clear">🧹 Clear</button>
+    <span class="count" id="count">0 plants</span>
+  </div>
+
+  <div class="hint" id="hint">Click anywhere on the ground to grow a plant — every one is unique</div>
+
+<script>
+"use strict";
+const canvas = document.getElementById("sky");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+function resize() {
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+resize();
+
+// ---- deterministic PRNG so each plant is reproducible from a seed ----
+function mulberry32(a) {
+  return function() {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const horizon = () => H * 0.78; // ground line
+
+// ---- build a plant's skeleton from a seed (parametric, recursive) ----
+function buildPlant(x, baseY, seed) {
+  const rnd = mulberry32(seed);
+  const segments = [];
+  const hue = (x / W) * 300 + rnd() * 40;          // color flows with horizontal position
+  const flowerHue = (hue + 120 + rnd() * 80) % 360;
+  const maxDepth = 4 + Math.floor(rnd() * 4);        // 4..7 levels of branching
+  const baseLen = (H * 0.16) * (0.7 + rnd() * 0.6);
+  const spread = 0.35 + rnd() * 0.45;                // branch angle spread
+  const lean = (rnd() - 0.5) * 0.3;                  // overall lean
+  let leafCount = 0;
+
+  // recursive: each call pushes a segment and spawns children
+  function grow(px, py, angle, len, depth, parentIdx, order) {
+    const ex = px + Math.sin(angle) * len;
+    const ey = py - Math.cos(angle) * len;
+    const idx = segments.length;
+    const isTip = depth >= maxDepth;
+    segments.push({
+      px, py, angle, len, depth, parentIdx,
+      order,                       // growth reveal order (by depth)
+      width: Math.max(1, (maxDepth - depth + 1) * 1.5),
+      tip: isTip,
+      flower: isTip && rnd() < 0.85,
+      flowerSize: 4 + rnd() * 7,
+      petals: 4 + Math.floor(rnd() * 5),
+      leaf: !isTip && rnd() < 0.5,
+      leafSide: rnd() < 0.5 ? 1 : -1,
+      leafSize: len * (0.35 + rnd() * 0.3),
+      wphase: rnd() * Math.PI * 2,   // wind phase
+    });
+    if (isTip) { leafCount++; return; }
+
+    const branches = (depth === 0) ? 1 : (rnd() < 0.25 ? 3 : 2);
+    const nextLen = len * (0.72 + rnd() * 0.12);
+    for (let b = 0; b < branches; b++) {
+      let off;
+      if (branches === 1) off = (rnd() - 0.5) * 0.2 + lean;
+      else off = (b - (branches - 1) / 2) * spread * (0.8 + rnd() * 0.5) + lean * 0.4;
+      grow(ex, ey, angle + off, nextLen, depth + 1, idx, depth + 1);
+    }
+  }
+  grow(x, baseY, lean, baseLen, 0, -1, 0);
+
+  return {
+    x, baseY, seed, segments, hue, flowerHue, maxDepth, baseLen,
+    growth: 0, born: performance.now(), leafCount,
+  };
+}
+
+const plants = [];
+let dusk = true;
+
+// ---- wind ----
+let windTime = 0;
+function windAt(depth, phase) {
+  // deeper (thinner) branches sway more; layered gusts
+  const gust = Math.sin(windTime * 0.7 + phase) * 0.5 + Math.sin(windTime * 1.9 + phase * 1.7) * 0.5;
+  return gust * 0.025 * depth;
+}
+
+// ---- drawing ----
+function drawBackground() {
+  const hz = horizon();
+  const sky = ctx.createLinearGradient(0, 0, 0, hz);
+  if (dusk) {
+    sky.addColorStop(0, "#0a0e1f");
+    sky.addColorStop(0.55, "#2a2350");
+    sky.addColorStop(1, "#9b4a6b");
+  } else {
+    sky.addColorStop(0, "#6db8e8");
+    sky.addColorStop(0.6, "#bfe3f2");
+    sky.addColorStop(1, "#f3e7c8");
+  }
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, hz);
+
+  // sun / moon
+  const cx = W * 0.78, cy = hz * (dusk ? 0.62 : 0.35), r = dusk ? 46 : 38;
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 3.2);
+  glow.addColorStop(0, dusk ? "rgba(255,220,180,0.55)" : "rgba(255,255,230,0.7)");
+  glow.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, r * 3.2, 0, 7); ctx.fill();
+  ctx.fillStyle = dusk ? "#ffe6c0" : "#fffbe8";
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+
+  // stars at dusk
+  if (dusk) {
+    for (let i = 0; i < 60; i++) {
+      const sx = (i * 9301 % W), sy = (i * 49297 % (hz * 0.7));
+      const tw = 0.4 + 0.6 * Math.abs(Math.sin(windTime * 0.8 + i));
+      ctx.fillStyle = `rgba(255,255,255,${0.15 + tw * 0.5})`;
+      ctx.fillRect(sx, sy, 1.6, 1.6);
+    }
+  }
+
+  // ground
+  const ground = ctx.createLinearGradient(0, hz, 0, H);
+  if (dusk) { ground.addColorStop(0, "#243018"); ground.addColorStop(1, "#0d1208"); }
+  else { ground.addColorStop(0, "#3e5a25"); ground.addColorStop(1, "#1f3012"); }
+  ctx.fillStyle = ground; ctx.fillRect(0, hz, W, H - hz);
+  ctx.strokeStyle = dusk ? "rgba(180,140,160,0.25)" : "rgba(255,255,255,0.25)";
+  ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, hz); ctx.lineTo(W, hz); ctx.stroke();
+}
+
+function drawPlant(p) {
+  const segs = p.segments;
+  const lightVal = dusk ? 45 : 38;
+
+  // resolve each segment's swayed end-point, parent-first (segments are in build order = parent before child)
+  const ends = new Array(segs.length);
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const reveal = Math.min(1, Math.max(0, (p.growth * (p.maxDepth + 1)) - s.order));
+    if (reveal <= 0) { ends[i] = null; continue; }
+
+    const start = s.parentIdx === -1 ? { x: s.px, y: s.py } : ends[s.parentIdx];
+    if (!start) { ends[i] = null; continue; }
+
+    const ang = s.angle + windAt(s.depth, s.wphase + p.seed);
+    const len = s.len * reveal;
+    const ex = start.x + Math.sin(ang) * len;
+    const ey = start.y - Math.cos(ang) * len;
+    ends[i] = { x: ex, y: ey };
+
+    // branch
+    ctx.strokeStyle = `hsl(${p.hue}, 55%, ${lightVal + s.depth * 3}%)`;
+    ctx.lineWidth = s.width * (0.6 + 0.4 * reveal);
+    ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(ex, ey); ctx.stroke();
+
+    // leaf
+    if (s.leaf && reveal > 0.6) {
+      const lang = ang + s.leafSide * 0.9;
+      const lx = (start.x + ex) / 2, ly = (start.y + ey) / 2;
+      const tx = lx + Math.sin(lang) * s.leafSize, ty = ly - Math.cos(lang) * s.leafSize;
+      ctx.fillStyle = `hsla(${(p.hue + 80) % 360}, 60%, ${lightVal + 8}%, 0.9)`;
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.quadraticCurveTo(lx + Math.sin(lang + 0.6) * s.leafSize * 0.7, ly - Math.cos(lang + 0.6) * s.leafSize * 0.7, tx, ty);
+      ctx.quadraticCurveTo(lx + Math.sin(lang - 0.6) * s.leafSize * 0.7, ly - Math.cos(lang - 0.6) * s.leafSize * 0.7, lx, ly);
+      ctx.fill();
+    }
+
+    // flower at tip
+    if (s.tip && s.flower && reveal > 0.5) {
+      const bloom = (reveal - 0.5) / 0.5;
+      const fs = s.flowerSize * bloom;
+      for (let k = 0; k < s.petals; k++) {
+        const a = (k / s.petals) * Math.PI * 2 + windTime * 0.3 + s.wphase;
+        const fx = ex + Math.cos(a) * fs, fy = ey + Math.sin(a) * fs;
+        ctx.fillStyle = `hsla(${p.flowerHue}, 75%, ${dusk ? 62 : 66}%, 0.92)`;
+        ctx.beginPath(); ctx.arc(fx, fy, fs * 0.62, 0, 7); ctx.fill();
+      }
+      ctx.fillStyle = `hsl(${(p.flowerHue + 40) % 360}, 90%, 72%)`;
+      ctx.beginPath(); ctx.arc(ex, ey, fs * 0.5, 0, 7); ctx.fill();
+    }
+  }
+}
+
+// ---- main loop ----
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  windTime += dt;
+
+  drawBackground();
+  for (const p of plants) {
+    if (p.growth < 1) p.growth = Math.min(1, p.growth + dt * 0.55);
+    drawPlant(p);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---- interaction ----
+let seedCounter = 1;
+const hint = document.getElementById("hint");
+const countEl = document.getElementById("count");
+
+function plant(x, y) {
+  // only plant on/below horizon-ish; snap base to where clicked but not above the sky too far
+  const baseY = Math.max(y, horizon() - 4);
+  const seed = (Math.floor(x) * 2654435761 + Math.floor(y) * 40503 + seedCounter++ * 2246822519) >>> 0;
+  plants.push(buildPlant(x, baseY, seed));
+  countEl.textContent = `${plants.length} plant${plants.length === 1 ? "" : "s"}`;
+  hint.classList.add("hidden");
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  plant(e.clientX, e.clientY);
+});
+
+document.getElementById("clear").addEventListener("click", () => {
+  plants.length = 0; countEl.textContent = "0 plants";
+  hint.classList.remove("hidden");
+});
+
+document.getElementById("night").addEventListener("click", (e) => {
+  dusk = !dusk;
+  e.target.textContent = dusk ? "🌙 Dusk" : "☀️ Day";
+});
+
+document.getElementById("save").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.download = "my-garden.png";
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+});
+
+// a couple of starter plants so it's not empty on load
+setTimeout(() => { plant(W * 0.35, horizon() + 2); plant(W * 0.6, horizon() + 2); }, 200);
+</script>
+</body>
+</html>
