@@ -174,9 +174,9 @@ function drawBackground() {
   const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 3.2);
   glow.addColorStop(0, dusk ? "rgba(255,220,180,0.55)" : "rgba(255,255,230,0.7)");
   glow.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, r * 3.2, 0, 7); ctx.fill();
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, r * 3.2, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = dusk ? "#ffe6c0" : "#fffbe8";
-  ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
 
   // stars at dusk
   if (dusk) {
@@ -244,10 +244,10 @@ function drawPlant(p) {
         const a = (k / s.petals) * Math.PI * 2 + windTime * 0.3 + s.wphase;
         const fx = ex + Math.cos(a) * fs, fy = ey + Math.sin(a) * fs;
         ctx.fillStyle = `hsla(${p.flowerHue}, 75%, ${dusk ? 62 : 66}%, 0.92)`;
-        ctx.beginPath(); ctx.arc(fx, fy, fs * 0.62, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.arc(fx, fy, fs * 0.62, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = `hsl(${(p.flowerHue + 40) % 360}, 90%, 72%)`;
-      ctx.beginPath(); ctx.arc(ex, ey, fs * 0.5, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex, ey, fs * 0.5, 0, Math.PI * 2); ctx.fill();
     }
   }
 }
